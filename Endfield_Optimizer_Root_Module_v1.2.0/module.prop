@@ -1,0 +1,6 @@
+id=endfield_optimizer
+name=Endfield 终末地性能优化器
+version=v1.2.0
+versionCode=120
+author=Endfield Optimizer
+description=锁 UnityMain 到主核、UnityGfxDeviceW* 到渲染核；配置1=CPU 锁最高频 + GPU 动态 300MHz~Max + 2K 渲染标志（配合 RenderRes LSP 模块）；配置2=仅绑核、频率全交给设备。v1.2.0 增加了节点缓存、写前比较、governor 备份恢复、全量扫描降频、配置持久化与 LSP 状态回显。

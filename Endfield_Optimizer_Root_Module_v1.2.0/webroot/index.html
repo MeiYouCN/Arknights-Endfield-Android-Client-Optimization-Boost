@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Endfield 终末地性能优化器 v1.2.0</title>
+<style>
+  :root {
+    --bg: #0e1014;
+    --card: #161920;
+    --card-border: #252a34;
+    --accent: #f5b942;
+    --accent-dim: rgba(245, 185, 66, 0.14);
+    --text: #eef1f6;
+    --muted: #8b94a5;
+    --ok: #38c976;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --prime: #ff6b4a;
+    --gfx: #4ea1ff;
+    --lsp: #b48cff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 16px 14px 40px;
+    line-height: 1.45;
+  }
+  .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .title { font-size: 18px; font-weight: 700; letter-spacing: 0.3px; }
+  .subtitle { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .badge {
+    font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+    background: var(--accent-dim); color: var(--accent); border: 1px solid rgba(245, 185, 66, 0.35);
+    white-space: nowrap;
+  }
+  .badge.active { background: rgba(56, 201, 118, 0.15); color: var(--ok); border-color: rgba(56, 201, 118, 0.4); }
+  .badge.err { background: rgba(239, 68, 68, 0.15); color: var(--danger); border-color: rgba(239, 68, 68, 0.45); }
+  .card {
+    background: var(--card); border: 1px solid var(--card-border);
+    border-radius: 14px; padding: 14px; margin-bottom: 12px;
+  }
+  .card-title {
+    font-size: 12px; font-weight: 600; color: var(--muted);
+    letter-spacing: 0.5px; margin-bottom: 10px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .progress-wrap { background: #0c0e12; height: 8px; border-radius: 999px; overflow: hidden; margin: 8px 0; }
+  .progress-bar { height: 100%; background: linear-gradient(90deg, #f5b942, #38c976); width: 20%; transition: width 0.35s ease; }
+  .status-msg { font-size: 13px; color: var(--text); font-weight: 500; }
+  .diag {
+    display: none; margin-top: 8px; padding: 8px 10px; border-radius: 8px;
+    background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.35);
+    font-size: 11px; color: #ffb4b4; font-family: ui-monospace, SFMono-Regular, monospace;
+    word-break: break-all; white-space: pre-wrap;
+  }
+  .meta-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .meta-item { background: rgba(255,255,255,0.03); padding: 8px 10px; border-radius: 8px; }
+  .meta-val { color: var(--text); font-weight: 600; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; margin-top: 2px; word-break: break-all; }
+  .profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .profile-btn {
+    text-align: left; background: #11141a; border: 1px solid var(--card-border);
+    border-radius: 12px; padding: 12px; color: var(--text); cursor: pointer; transition: all 0.2s ease;
+    font-family: inherit;
+  }
+  .profile-btn.selected { border-color: var(--accent); background: var(--accent-dim); }
+  .profile-btn .p-name { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+  .profile-btn .p-desc { font-size: 11px; color: var(--muted); line-height: 1.4; }
+  .temp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .temp-box { background: #11141a; border-radius: 10px; padding: 12px; text-align: center; }
+  .temp-label { font-size: 11px; color: var(--muted); }
+  .temp-num { font-size: 24px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .cpu-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .cpu-item { background: #11141a; border-radius: 10px; padding: 9px 10px; border: 1px solid transparent; }
+  .cpu-item.core7 { border-color: rgba(255, 107, 74, 0.35); }
+  .cpu-item.core6 { border-color: rgba(78, 161, 255, 0.35); }
+  .cpu-item.offline { opacity: 0.55; }
+  .cpu-top { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; }
+  .cpu-name { font-weight: 700; }
+  .cpu-tag { font-size: 10px; padding: 1px 5px; border-radius: 4px; margin-left: 4px; }
+  .tag-main { background: rgba(255, 107, 74, 0.2); color: var(--prime); }
+  .tag-gfx { background: rgba(78, 161, 255, 0.2); color: var(--gfx); }
+  .cpu-freq { font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 600; color: var(--text); }
+  .cpu-bar-bg { height: 5px; background: #222732; border-radius: 99px; margin-top: 6px; overflow: hidden; }
+  .cpu-bar { height: 100%; border-radius: 99px; background: var(--accent); transition: width 0.25s ease; }
+  .core7 .cpu-bar { background: var(--prime); }
+  .core6 .cpu-bar { background: var(--gfx); }
+  .lsp-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; font-size: 12px; }
+  .lsp-pill {
+    display: inline-block; font-size: 10px; padding: 2px 8px; border-radius: 999px;
+    border: 1px solid rgba(180, 140, 255, 0.4); color: var(--lsp); background: rgba(180, 140, 255, 0.12);
+  }
+  .lsp-pill.off { border-color: #3a3f4b; color: var(--muted); background: rgba(255,255,255,0.04); }
+  .note {
+    font-size: 11px; color: var(--muted); background: rgba(245, 185, 66, 0.06);
+    border-left: 3px solid var(--accent); padding: 8px 10px; border-radius: 6px; margin-top: 8px;
+  }
+  .toast {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: #222734; color: var(--text); padding: 8px 16px; border-radius: 999px;
+    font-size: 12px; border: 1px solid var(--accent); opacity: 0; pointer-events: none;
+    transition: opacity 0.2s; max-width: 90vw; text-align: center;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="title">Endfield 终末地优化器 <span style="font-size:11px;color:#8b94a5;font-weight:500;">v1.2.0</span></div>
+      <div class="subtitle">线程绑核 · 频率调控 · 2K 渲染联动 · 实时遥测</div>
+    </div>
+    <div id="stateBadge" class="badge">初始化中</div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>当前工作进度</span>
+      <span id="updatedAt">--:--:--</span>
+    </div>
+    <div id="statusMsg" class="status-msg">正在连接 Root WebUI 接口…</div>
+    <div id="diagBox" class="diag"></div>
+    <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
+    <div class="meta-row">
+      <div class="meta-item">目标进程<div id="metaPkg" class="meta-val">未检测到游戏</div></div>
+      <div class="meta-item">PID / 执行 UID<div id="metaPid" class="meta-val">-</div></div>
+      <div class="meta-item">UnityMain → 主核<div id="metaMainTid" class="meta-val">-</div></div>
+      <div class="meta-item">渲染线程 → 次核<div id="metaGfxTid" class="meta-val">-</div></div>
+      <div class="meta-item">CPU 锁频状态<div id="metaCpuLock" class="meta-val">-</div></div>
+      <div class="meta-item">当前 governor<div id="metaGov" class="meta-val">-</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title"><span>运行配置选择</span></div>
+    <div class="profile-grid">
+      <button id="btnP1" class="profile-btn" onclick="setProfile(1)">
+        <div class="p-name">配置 1 · 2K 性能</div>
+        <div class="p-desc">锁线程 + 主核/渲染核最高频 + GPU 动态 300MHz~最高频，并通知 RenderRes 模块把镜头渲染提到 2K</div>
+      </button>
+      <button id="btnP2" class="profile-btn" onclick="setProfile(2)">
+        <div class="p-name">配置 2 · 默认均衡</div>
+        <div class="p-desc">只保留绑核，CPU/GPU 频率交由设备自主调度，渲染分辨率回到游戏默认</div>
+      </button>
+    </div>
+    <div class="note">
+      渲染分辨率由独立 LSPosed 模块 <b>Endfield RenderRes</b> 在游戏进程内接管窗口缓冲区尺寸实现，不是在系统里改屏幕分辨率。
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>2K 渲染（RenderRes LSP）</span>
+      <span id="lspBadge" class="lsp-pill off">未连接</span>
+    </div>
+    <div class="lsp-row">
+      <div class="meta-item">目标渲染分辨率<div id="lspTarget" class="meta-val">-</div></div>
+      <div class="meta-item">实际生效<div id="lspActual" class="meta-val">-</div></div>
+      <div class="meta-item">Hook 点 / 命中次数<div id="lspHooks" class="meta-val">-</div></div>
+      <div class="meta-item">最近错误<div id="lspErr" class="meta-val">-</div></div>
+    </div>
+    <div class="note" id="lspNote">未读到 RenderRes 模块状态文件：确认 LSPosed 里已启用模块并把《终末地》勾进作用域，且游戏正在运行。</div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>机身温度 &amp; GPU 频率</span>
+      <span id="gpuSummary">GPU: -</span>
+    </div>
+    <div class="temp-grid">
+      <div class="temp-box">
+        <div class="temp-label">电池温度</div>
+        <div id="batTemp" class="temp-num">--.-°C</div>
+      </div>
+      <div class="temp-box">
+        <div class="temp-label">SoC / CPU 最高温</div>
+        <div id="socTemp" class="temp-num">--.-°C</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>各 CPU 核心实时频率</span>
+      <span id="cpuCount">读取中…</span>
+    </div>
+    <div id="cpuGrid" class="cpu-grid"></div>
+  </div>
+
+  <div id="toast" class="toast">已切换</div>
+
+<script>
+const MOD_DIR = "/data/adb/modules/endfield_optimizer";
+const BEGIN_MARK = "__EF_BEGIN__";
+const END_MARK = "__EF_END__";
+let execSeq = 0;
+let isPolling = false;
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+function showDiag(text) {
+  const box = document.getElementById("diagBox");
+  if (!text) { box.style.display = "none"; box.textContent = ""; return; }
+  box.style.display = "block";
+  box.textContent = text;
+}
+
+function ksuExec(cmd) {
+  return new Promise((resolve, reject) => {
+    const bridge = window.ksu || window.$ksu || window.KernelSU;
+    if (!bridge || typeof bridge.exec !== "function") { reject(new Error("NO_KSU_BRIDGE")); return; }
+
+    let settled = false;
+    const timer = setTimeout(() => { if (!settled) { settled = true; reject(new Error("EXEC_TIMEOUT")); } }, 8000);
+    const wrapDone = (val) => { if (!settled) { settled = true; clearTimeout(timer); resolve(val); } };
+    const wrapFail = (err) => { if (!settled) { settled = true; clearTimeout(timer); reject(err); } };
+
+    if (bridge.exec.length >= 2) {
+      const cbName = "endfield_cb_" + Date.now() + "_" + (++execSeq);
+      window[cbName] = (errno, stdout, stderr) => {
+        delete window[cbName];
+        wrapDone({ errno: Number(errno), stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+      };
+      try {
+        const ret = bridge.exec(cmd, "{}", cbName);
+        if (ret && typeof ret.then === "function") {
+          ret.then((r) => { delete window[cbName]; wrapDone(normalizeExecResult(r)); })
+             .catch((e) => { delete window[cbName]; wrapFail(e); });
+        }
+        return;
+      } catch (e) {
+        delete window[cbName];
+      }
+    }
+
+    try {
+      const ret = bridge.exec(cmd);
+      if (ret && typeof ret.then === "function") {
+        ret.then((r) => wrapDone(normalizeExecResult(r))).catch(wrapFail);
+      } else if (ret !== undefined && ret !== null) {
+        wrapDone(normalizeExecResult(ret));
+      } else {
+        const cbName = "endfield_cb_" + Date.now() + "_" + (++execSeq);
+        window[cbName] = (errno, stdout, stderr) => {
+          delete window[cbName];
+          wrapDone({ errno: Number(errno), stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+        };
+        bridge.exec(cmd, "{}", cbName);
+      }
+    } catch (e) {
+      wrapFail(e);
+    }
+  });
+}
+
+function normalizeExecResult(r) {
+  if (typeof r === "string") return { errno: 0, stdout: r, stderr: "" };
+  if (r && typeof r === "object") {
+    return {
+      errno: Number(r.errno ?? r.exitCode ?? r.code ?? 0),
+      stdout: String(r.stdout ?? r.output ?? ""),
+      stderr: String(r.stderr ?? r.error ?? "")
+    };
+  }
+  return { errno: -1, stdout: "", stderr: "empty_response" };
+}
+
+function extractJson(raw) {
+  const s = String(raw || "");
+  const b = s.indexOf(BEGIN_MARK);
+  const e = b !== -1 ? s.indexOf(END_MARK, b + BEGIN_MARK.length) : -1;
+  if (b !== -1 && e !== -1) {
+    return JSON.parse(s.slice(b + BEGIN_MARK.length, e).trim());
+  }
+  const start = s.indexOf("{");
+  const end = s.lastIndexOf("}");
+  if (start === -1 || end === -1 || end <= start) throw new Error("NO_JSON_FOUND");
+  return JSON.parse(s.slice(start, end + 1));
+}
+
+function formatGpu(gpu) {
+  if (!gpu || (!gpu.cur && !gpu.max)) return "未读取到节点";
+  const div = gpu.unit === "Hz" ? 1e6 : 1e3;
+  const cur = Math.round((gpu.cur || 0) / div);
+  const min = Math.round((gpu.min || 0) / div);
+  const max = Math.round((gpu.max || 0) / div);
+  return `${cur} MHz (${min}~${max})`;
+}
+
+function tempColor(c) {
+  if (c >= 50) return "var(--danger)";
+  if (c >= 42) return "var(--warn)";
+  return "var(--ok)";
+}
+
+function fmtRes(w, h) {
+  if (!w || !h) return "-";
+  return `${w} × ${h}`;
+}
+
+function renderLsp(lsp, cfg) {
+  const badge = document.getElementById("lspBadge");
+  const note = document.getElementById("lspNote");
+  const modeText = { fixed: "固定宽高", height: "固定短边", width: "固定宽度", scale: "按倍数" };
+  const cfgMode = (cfg && cfg.mode) || "height";
+  let target = "-";
+  if (cfg) {
+    if (cfgMode === "fixed") target = fmtRes(cfg.width, cfg.height);
+    else if (cfgMode === "height") target = `短边 ${cfg.height}（宽随屏幕比例）`;
+    else if (cfgMode === "width") target = `宽 ${cfg.width}（高随屏幕比例）`;
+    else target = `屏幕 × ${cfg.scale}`;
+  }
+  document.getElementById("lspTarget").textContent = target;
+
+  if (!lsp || typeof lsp !== "object") {
+    badge.textContent = "未连接";
+    badge.className = "lsp-pill off";
+    document.getElementById("lspActual").textContent = "-";
+    document.getElementById("lspHooks").textContent = "-";
+    document.getElementById("lspErr").textContent = "-";
+    note.style.display = "block";
+    return;
+  }
+
+  note.style.display = "none";
+  const enabled = lsp.enabled !== false && Number(lsp.enabled) !== 0;
+  if (!lsp.alive) {
+    badge.textContent = "模块已停止";
+    badge.className = "lsp-pill off";
+  } else if (!enabled) {
+    badge.textContent = "已挂载·未启用";
+    badge.className = "lsp-pill off";
+  } else if (lsp.native) {
+    badge.textContent = "已注入";
+    badge.className = "lsp-pill";
+  } else {
+    badge.textContent = "降级（仅 Java 层）";
+    badge.className = "lsp-pill off";
+  }
+
+  document.getElementById("lspActual").textContent = fmtRes(lsp.w, lsp.h);
+  document.getElementById("lspHooks").textContent = `${lsp.hooks || 0} / ${lsp.calls || 0}`;
+  document.getElementById("lspErr").textContent = lsp.err ? String(lsp.err).slice(0, 60) : "无";
+}
+
+function renderData(data) {
+  const st = data.status || {};
+  const badge = document.getElementById("stateBadge");
+  badge.textContent = st.state === "active" ? "生效中" : "待机监控";
+  badge.className = "badge" + (st.state === "active" ? " active" : "");
+
+  document.getElementById("statusMsg").textContent = st.message || "运行正常";
+  document.getElementById("progressBar").style.width = (st.progress || 20) + "%";
+  document.getElementById("updatedAt").textContent = (st.updated_at || "").split(" ")[1] || "--:--:--";
+  document.getElementById("metaPkg").textContent = st.package || "未检测到游戏";
+  const uidText = (data.uid !== undefined && data.uid !== null) ? `uid=${data.uid}` : "-";
+  document.getElementById("metaPid").textContent = `${st.pid || "-"} (${uidText})`;
+  document.getElementById("metaMainTid").textContent = st.main_tids ? `${st.main_tids} → ${st.cpu_main || "?"}` : "-";
+  document.getElementById("metaGfxTid").textContent = st.gfx_tids ? `${st.gfx_tids} → ${st.cpu_gfx || "?"}` : "-";
+
+  document.getElementById("metaCpuLock").textContent = `${st.cpu_locked ?? 0}/2` + (st.cpu_lock_failed ? ` (${st.cpu_lock_failed})` : "");
+  document.getElementById("metaGov").textContent = (st.governor || data.governor || "-") + (Number(st.gpu_locked) ? " · GPU 已锁上限" : "");
+
+  const p = Number(data.config_profile || st.profile || 1);
+  document.getElementById("btnP1").classList.toggle("selected", p === 1);
+  document.getElementById("btnP2").classList.toggle("selected", p === 2);
+
+  document.getElementById("gpuSummary").textContent = "GPU: " + formatGpu(data.gpu);
+
+  const batC = (data.temp?.battery_mc || 0) / 1000;
+  const socC = (data.temp?.soc_mc || 0) / 1000;
+  const batEl = document.getElementById("batTemp");
+  const socEl = document.getElementById("socTemp");
+  batEl.textContent = batC > 0 ? batC.toFixed(1) + "°C" : "N/A";
+  socEl.textContent = socC > 0 ? socC.toFixed(1) + "°C" : "N/A";
+  if (batC > 0) batEl.style.color = tempColor(batC);
+  if (socC > 0) socEl.style.color = tempColor(socC);
+
+  renderLsp(st.lsp, data.lsp_config);
+
+  const cpus = data.cpus || [];
+  document.getElementById("cpuCount").textContent = cpus.length ? `${cpus.length} 核心 · 2s 刷新` : "未读到 CPU 节点";
+  const mainIdx = data.cores ? Number(data.cores.main) : 7;
+  const gfxIdx = data.cores ? Number(data.cores.gfx) : 6;
+  const grid = document.getElementById("cpuGrid");
+  grid.innerHTML = "";
+  cpus.forEach(c => {
+    const isOff = c.online === 0 && c.cur_khz === 0;
+    const pct = isOff ? 0 : Math.min(100, Math.round((c.cur_khz / (c.max_khz || 1)) * 100));
+    const mhz = Math.round((c.cur_khz || 0) / 1000);
+    const maxMhz = Math.round((c.max_khz || 0) / 1000);
+    let cls = "cpu-item";
+    let tag = "";
+    if (c.cpu === mainIdx) { cls += " core7"; tag = '<span class="cpu-tag tag-main">Main</span>'; }
+    else if (c.cpu === gfxIdx) { cls += " core6"; tag = '<span class="cpu-tag tag-gfx">Gfx</span>'; }
+    if (isOff) cls += " offline";
+    grid.innerHTML += `
+      <div class="${cls}">
+        <div class="cpu-top">
+          <div class="cpu-name">CPU${c.cpu}${tag}</div>
+          <div class="cpu-freq">${isOff ? "离线" : (mhz + " MHz")}</div>
+        </div>
+        <div class="cpu-bar-bg"><div class="cpu-bar" style="width:${pct}%"></div></div>
+        <div style="font-size:10px;color:#6c7587;margin-top:3px;text-align:right;">Max ${maxMhz > 0 ? maxMhz + " MHz" : "N/A"}</div>
+      </div>`;
+  });
+}
+
+async function poll() {
+  if (isPolling) return;
+  isPolling = true;
+  let lastRes = null;
+  try {
+    lastRes = await ksuExec(`sh ${MOD_DIR}/scripts/get_telemetry.sh`);
+    const data = extractJson(lastRes.stdout);
+    showDiag("");
+    renderData(data);
+  } catch (e) {
+    if (e.message === "NO_KSU_BRIDGE") {
+      showDiag("未检测到 KernelSU/APatch/MMRL WebUI 的 JS Bridge（预览模式）。");
+      document.getElementById("stateBadge").textContent = "预览模式";
+    } else {
+      const badge = document.getElementById("stateBadge");
+      badge.textContent = "读取异常";
+      badge.className = "badge err";
+      const snippet = lastRes ? `\nerrno=${lastRes.errno}\nstdout=${String(lastRes.stdout).slice(0, 220)}\nstderr=${String(lastRes.stderr).slice(0, 120)}` : "";
+      showDiag("读取遥测失败: " + e.message + snippet);
+    }
+  } finally {
+    isPolling = false;
+  }
+}
+
+async function setProfile(p) {
+  let lastRes = null;
+  try {
+    lastRes = await ksuExec(`sh ${MOD_DIR}/scripts/apply_profile.sh ${p}`);
+    const out = extractJson(lastRes.stdout || "");
+    if (out.ok) {
+      showDiag("");
+      showToast(`已切换至配置 ${p}`);
+      poll();
+    } else if (out.error === "not_root") {
+      showDiag(`当前脚本非 Root 执行（uid=${out.uid}），请在 Root 管理器中授予 WebUI 权限。`);
+      showToast("未获取 Root 权限");
+    } else if (out.error === "config_write_failed" || out.error === "config_readback_mismatch") {
+      showDiag("配置文件写入失败或读回不一致，请确认 /data/adb/endfield_optimizer 目录可写。");
+      showToast("配置写入失败");
+    } else {
+      showDiag(`切换返回异常: stdout=${String(lastRes.stdout).slice(0, 180)} stderr=${String(lastRes.stderr).slice(0, 120)}`);
+      showToast("切换失败：" + (out.error || "未知错误"));
+    }
+  } catch (e) {
+    if (e.message === "NO_KSU_BRIDGE") {
+      showToast("请在 Root 管理器 WebUI 中操作");
+    } else {
+      const snippet = lastRes ? `\nstdout=${String(lastRes.stdout).slice(0, 180)}\nstderr=${String(lastRes.stderr).slice(0, 120)}` : "";
+      showDiag("执行切换命令失败: " + e.message + snippet);
+      showToast("切换失败，请查看上方诊断信息");
+    }
+  }
+}
+
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>
